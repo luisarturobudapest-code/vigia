@@ -101,3 +101,5 @@ dialog::backdrop{background:#000b}
 @media (prefers-reduced-motion:reduce){.alarm-banner{animation:none}}
 .diag summary{cursor:pointer;font-weight:600;min-height:32px}
 .diag-log{white-space:pre-wrap;font-size:12px;line-height:1.5;color:#c9d6cf;background:#0a0f0d;border-radius:10px;padding:10px;max-height:260px;overflow:auto;margin:8px 0 0}
+.browser-warn{background:#3b2a0e;border-bottom:2px solid var(--amber);padding:14px 16px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.browser-warn p{margin:0;color:#f3e2c4;font-size:15px}

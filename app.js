@@ -138,6 +138,23 @@ function peerOpts() {
 }
 function appUrl() { return location.origin + location.pathname; }
 
+/* ---------- navegador: en Xiaomi el lector de QR abre Mi Browser o una ventana interna ---------- */
+{
+  const ua = navigator.userAgent;
+  const isAndroid = /Android/i.test(ua);
+  const isChrome = /Chrome\//.test(ua) && !/; wv\)|MiuiBrowser|XiaoMi|SamsungBrowser|EdgA|OPR\/|YaBrowser|UCBrowser|HeyTapBrowser|FBAN|FBAV|Instagram|Line\//i.test(ua);
+  const bad = isAndroid && !isChrome && !/Firefox\//.test(ua);
+  if (bad || !window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) {
+    $('browser-warn').classList.remove('hidden');
+    const u = new URL(location.href);
+    $('open-chrome').href = isAndroid
+      ? `intent://${u.host}${u.pathname}${u.search}${u.hash}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent('https://play.google.com/store/apps/details?id=com.android.chrome')};end`
+      : u.href;
+    if (!isAndroid) $('open-chrome').textContent = 'Abre este enlace en Safari o Chrome';
+    $('warn-close').onclick = () => $('browser-warn').classList.add('hidden');
+  }
+}
+
 /* ---------- arranque ---------- */
 const qs = new URLSearchParams(location.search);
 if (qs.get('srv')) store.set('server', qs.get('srv'));
