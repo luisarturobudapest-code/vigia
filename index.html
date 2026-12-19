@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vigía</title>
+<meta name="description" content="Convierte teléfonos viejos en cámaras de vigilancia para tu casa.">
+<meta name="theme-color" content="#0d1311">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Inicio: elegir qué será este teléfono -->
+<section id="v-inicio" class="view">
+  <div class="hero">
+    <div class="logo"><img src="icons/icon-192.png" alt=""><span>Vigía</span></div>
+    <h1>Tus teléfonos viejos, ahora son cámaras</h1>
+    <p class="lead">Un teléfono hace de panel para mirar. Los demás, hasta diez, transmiten en vivo, detectan movimiento y graban.</p>
+  </div>
+  <div class="choices">
+    <button class="choice" id="pick-panel">
+      <b>Este teléfono es el panel</b>
+      <span>Para ver las cámaras, recibir avisos y guardar grabaciones. Úsalo en tu móvil de siempre.</span>
+    </button>
+    <button class="choice" id="pick-cam">
+      <b>Este teléfono es una cámara</b>
+      <span>Para un móvil viejo que se queda en casa enchufado y apuntando.</span>
+    </button>
+  </div>
+  <form id="join-form" class="card hidden">
+    <label for="join-code">Código de la casa</label>
+    <p class="hint">Lo ves en el panel, en «Emparejar». Más fácil: abre en este teléfono el enlace o el QR del panel.</p>
+    <input id="join-code" autocomplete="off" autocapitalize="characters" placeholder="Ej. K7MQ-29TX-PL4D">
+    <button class="btn primary" type="submit">Conectar como cámara</button>
+  </form>
+</section>
+
+<!-- Panel -->
+<section id="v-panel" class="view hidden">
+  <header class="top">
+    <div class="logo small"><img src="icons/icon-192.png" alt=""><span id="home-name">Vigía</span></div>
+    <span class="pill" id="panel-status">Conectando…</span>
+  </header>
+  <nav class="tabs" id="tabs">
+    <a href="#panel" data-tab="camaras" class="on">Cámaras</a>
+    <a href="#actividad" data-tab="actividad">Actividad</a>
+    <a href="#emparejar" data-tab="emparejar">Emparejar</a>
+    <a href="#ajustes" data-tab="ajustes">Ajustes</a>
+  </nav>
+
+  <div class="tab" id="t-camaras">
+    <div class="stats">
+      <div><b id="st-online">0</b><span>en línea de 10</span></div>
+      <div><b id="st-events">0</b><span>movimientos hoy</span></div>
+      <div><b id="st-clips">0</b><span>grabaciones</span></div>
+    </div>
+    <div id="grid" class="grid"></div>
+    <div id="empty" class="empty card">
+      <h2>Todavía no hay cámaras</h2>
+      <p>Abre «Emparejar», escanea el QR con un teléfono viejo y pulsa «Iniciar cámara». Aparecerá aquí en segundos.</p>
+      <a class="btn primary" href="#emparejar">Emparejar un teléfono</a>
+    </div>
+  </div>
+
+  <div class="tab hidden" id="t-actividad">
+    <div class="row-between">
+      <h2>Actividad</h2>
+      <span class="hint">Se borra sola a los 10 días</span>
+    </div>
+    <div class="seg" id="act-filter">
+      <button data-f="clips" class="on">Grabaciones</button>
+      <button data-f="events">Movimientos</button>
+    </div>
+    <div id="act-list" class="list"></div>
+  </div>
+
+  <div class="tab hidden" id="t-emparejar">
+    <h2>Emparejar un teléfono</h2>
+    <ol class="steps">
+      <li>En el teléfono viejo, escanea este QR con la cámara o abre el enlace en su navegador (Chrome o Safari).</li>
+      <li>Ponle un nombre (Entrada, Salón…) y pulsa «Iniciar cámara». Acepta el permiso de cámara.</li>
+      <li>Déjalo enchufado y apuntando. Aparece en «Cámaras» en unos segundos.</li>
+    </ol>
+    <div class="pair card">
+      <div id="qr" class="qr"></div>
+      <div class="pair-info">
+        <span class="hint">Código de la casa</span>
+        <b id="pair-code" class="code"></b>
+        <input id="pair-link" readonly aria-label="Enlace de emparejamiento">
+        <div class="btns">
+          <button class="btn primary" id="copy-link">Copiar enlace</button>
+          <button class="btn" id="share-link">Compartir</button>
+        </div>
+      </div>
+    </div>
+    <p class="hint">Quien tenga este código puede añadir cámaras a tu casa o abrir el panel. Compártelo solo con quien vaya a ver las cámaras (máximo dos paneles a la vez).</p>
+    <div class="card">
+      <h3>Abrir el panel en un segundo teléfono</h3>
+      <p class="hint">Abre este otro enlace en el móvil de la otra persona. Verá las mismas cámaras.</p>
+      <input id="panel-link" readonly aria-label="Enlace del segundo panel">
+      <button class="btn" id="copy-panel-link">Copiar enlace del panel</button>
+    </div>
+  </div>
+
+  <div class="tab hidden" id="t-ajustes">
+    <h2>Ajustes</h2>
+    <div class="card form">
+      <label for="set-name">Nombre de la casa</label>
+      <input id="set-name" maxlength="30">
+      <label class="check"><input type="checkbox" id="set-sound"> Pitido al detectar movimiento</label>
+      <label class="check"><input type="checkbox" id="set-vibrate"> Vibrar al detectar movimiento</label>
+      <button class="btn" id="ask-notif">Activar notificaciones</button>
+      <p class="hint" id="notif-state"></p>
+    </div>
+    <div class="card form">
+      <h3>Instalar en la pantalla de inicio</h3>
+      <p class="hint" id="install-hint">Android (Chrome): menú ⋮ → «Instalar aplicación». iPhone (Safari): botón Compartir → «Añadir a pantalla de inicio».</p>
+      <button class="btn hidden" id="install-btn">Instalar Vigía</button>
+    </div>
+    <div class="card form">
+      <h3>Datos</h3>
+      <p class="hint" id="storage-use"></p>
+      <button class="btn" id="clear-all">Borrar todas las grabaciones y movimientos</button>
+      <button class="btn" id="new-code">Cambiar el código de la casa</button>
+      <button class="btn ghost" id="reset-role">Usar este teléfono como cámara</button>
+    </div>
+  </div>
+</section>
+
+<!-- Cámara -->
+<section id="v-camara" class="view hidden">
+  <div class="cam-stage">
+    <video id="cam-video" autoplay playsinline muted></video>
+    <div class="cam-top">
+      <span class="pill" id="cam-status">Sin iniciar</span>
+      <span class="pill motion hidden" id="cam-motion">Movimiento</span>
+      <span class="pill rec hidden" id="cam-rec">● Grabando</span>
+    </div>
+  </div>
+  <div class="cam-body">
+    <form id="cam-setup" class="card form">
+      <label for="cam-name">Nombre de esta cámara</label>
+      <input id="cam-name" maxlength="24" placeholder="Ej. Entrada">
+      <div class="two">
+        <div>
+          <label for="cam-facing">Lente</label>
+          <select id="cam-facing"><option value="environment">Trasera</option><option value="user">Delantera</option></select>
+        </div>
+        <div>
+          <label for="cam-sens">Sensibilidad</label>
+          <select id="cam-sens"><option value="low">Baja</option><option value="mid" selected>Media</option><option value="high">Alta</option></select>
+        </div>
+      </div>
+      <label for="cam-dest">Al detectar movimiento, guardar el clip en</label>
+      <select id="cam-dest">
+        <option value="panel">El panel (se envía al teléfono que mira)</option>
+        <option value="local">Este teléfono</option>
+        <option value="both">Los dos</option>
+        <option value="none">No grabar, solo avisar</option>
+      </select>
+      <label class="check"><input type="checkbox" id="cam-audio"> Transmitir también sonido</label>
+      <button class="btn primary big" id="cam-start" type="submit">Iniciar cámara</button>
+      <p class="hint" id="cam-home"></p>
+    </form>
+
+    <div id="cam-live" class="hidden">
+      <div class="btns">
+        <button class="btn" id="cam-dim">Pantalla negra</button>
+        <button class="btn" id="cam-flip">Cambiar lente</button>
+        <button class="btn" id="cam-stop">Detener</button>
+      </div>
+      <p class="hint">Déjalo enchufado y con esta pantalla abierta. «Pantalla negra» ahorra batería y sigue vigilando: toca dos veces para volver.</p>
+      <div class="card">
+        <div class="row-between"><h3>Grabaciones en este teléfono</h3><span class="hint">10 días</span></div>
+        <div id="cam-clips" class="list"></div>
+      </div>
+    </div>
+    <button class="btn ghost" id="cam-leave">Usar este teléfono como panel</button>
+  </div>
+  <div id="dim" class="dim hidden"><span>Vigía sigue vigilando · toca dos veces</span></div>
+</section>
+
+<div id="alarm-banner" class="alarm-banner hidden">ALARMA ACTIVADA DESDE EL PANEL</div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<dialog id="dlg"><form method="dialog"><p id="dlg-text"></p><div class="btns"><button class="btn" value="no">Cancelar</button><button class="btn primary" value="yes">Aceptar</button></div></form></dialog>
+<dialog id="player"><video id="player-video" controls playsinline></video><div class="btns"><a class="btn" id="player-dl" download>Descargar</a><button class="btn primary" id="player-close">Cerrar</button></div></dialog>
+
+<script src="vendor/peerjs.min.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
