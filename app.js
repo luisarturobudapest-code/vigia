@@ -94,7 +94,7 @@ const ERR = {
   webrtc: 'falló la conexión directa entre teléfonos'
 };
 const errText = e => (ERR[e?.type] || e?.type || 'error') + (e?.message ? ' (' + String(e.message).slice(0, 90) + ')' : '');
-const ICE = { checking: 'buscando camino entre teléfonos…', connected: 'conexión directa lista ✓', completed: 'conexión directa lista ✓', disconnected: 'conexión directa interrumpida', failed: 'NO se pudo conectar directamente (la red bloquea la conexión)', closed: 'conexión cerrada' };
+const ICE = { checking: 'buscando camino entre teléfonos…', connected: 'conexión lista ✓', completed: 'conexión lista ✓', disconnected: 'conexión directa interrumpida', failed: 'NO se pudo conectar directamente (la red bloquea la conexión)', closed: 'conexión cerrada' };
 
 /* ---------- sonido ---------- */
 let actx;
@@ -130,9 +130,39 @@ const normCode = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const pretty = c => { const n = normCode(c); return n.match(/.{1,4}/g)?.join('-') || ''; };
 const peerBase = () => 'vigia-' + normCode(store.get('home', '')).toLowerCase();
 const panelId = n => peerBase() + '-p' + n;
+/* Servidor intermediario (TURN): se usa solo cuando la conexión directa no es posible
+   (mismo wifi con aislamiento de clientes, datos móviles con CGNAT…). Se guarda solo en el teléfono. */
+const STUN = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
+function parseTurn(text) {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  const api = t.match(/https:\/\/[\w.-]+\/api\/v1\/turn\/credentials\?apiKey=[\w-]+/i);
+  if (api) return { api: api[0] };
+  const urls = [...new Set(t.match(/turns?:[^\s"'`,\]\}]+/gi) || [])];
+  const user = t.match(/user(?:name)?["']?\s*[:=]\s*["'`]?([^"'`\s,}]+)/i)?.[1];
+  const cred = t.match(/(?:credential|password)["']?\s*[:=]\s*["'`]?([^"'`\s,}]+)/i)?.[1];
+  if (!urls.length || !user || !cred) return null;
+  return { servers: [{ urls, username: user, credential: cred }] };
+}
+let turnCache = null;
+async function loadIce() {
+  const cfg = store.get('turn', null);
+  if (!cfg) return [];
+  if (cfg.servers) return cfg.servers;
+  if (cfg.api) {
+    if (turnCache && Date.now() - turnCache.at < 6 * 36e5) return turnCache.list;
+    try {
+      const r = await fetch(cfg.api); const list = await r.json();
+      if (Array.isArray(list) && list.length) { turnCache = { at: Date.now(), list }; store.set('turnLast', list); return list; }
+    } catch {}
+    return store.get('turnLast', []);
+  }
+  return [];
+}
+let extraIce = [];
 function peerOpts() {
   const srv = store.get('server', null); // para pruebas: ?srv=host:puerto
-  const o = { debug: 0, config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] } };
+  const o = { debug: 0, config: { iceServers: [...STUN, ...extraIce] } };
   if (srv) { const [host, port] = srv.split(':'); Object.assign(o, { host, port: +port || 443, path: '/', secure: location.protocol === 'https:' && port != '9000' }); }
   return o;
 }
@@ -202,9 +232,11 @@ const Panel = (() => {
     renderAll();
   }
 
-  function connect(n) {
+  async function connect(n) {
     myN = n;
     setStatus('Conectando…');
+    extraIce = await loadIce();
+    if (extraIce.length && n === 1) log('Panel: intermediario (TURN) activado');
     peer = new Peer(panelId(n), peerOpts());
     log('Panel: conectando al servidor de enlace como panel ' + n + '…');
     peer.on('open', () => { setStatus('En línea · panel ' + n, 'ok'); log('Panel: en línea ✓ · casa ' + store.get('home') + ' · esperando cámaras'); });
@@ -234,7 +266,10 @@ const Panel = (() => {
   function setStatus(t, k = '') { const p = $('panel-status'); p.textContent = t; p.className = 'pill ' + k; }
 
   function onConn(conn) {
-    conn.on('iceStateChanged', st => log('Panel · datos: ' + (ICE[st] || st)));
+    conn.on('iceStateChanged', st => {
+      log('Panel · datos: ' + (ICE[st] || st));
+      if (st === 'failed') try { conn.close(); } catch {}
+    });
     let opened = false;
     setTimeout(() => { if (!opened) { log('Panel: la cámara no terminó de conectar en 20 s. Si ves «NO se pudo conectar directamente», la red bloquea la conexión.'); toast('Una cámara no logró conectarse. Mira Ajustes → Diagnóstico.', 'warn'); } }, 20000);
     conn.on('open', () => {
@@ -244,6 +279,8 @@ const Panel = (() => {
       const pv = pending.get(conn.peer); pending.delete(conn.peer);
       live.set(conn.peer, { conn, stream: pv?.s || null, call: pv?.call || null, motion: 0, alarm: false, rec: false });
       conn.send({ t: 'hello-panel', n: myN });
+      const tc = store.get('turn', null);
+      if (tc) conn.send({ t: 'turn', cfg: tc });
     });
     conn.on('data', d => onData(conn, d));
     conn.on('close', () => { const c = live.get(conn.peer); if (c && c.conn === conn) { live.delete(conn.peer); renderGrid(); } });
@@ -372,7 +409,31 @@ const Panel = (() => {
     $('home-name').textContent = store.get('homeName', 'Vigía');
   }
 
+  function renderTurn() {
+    const c = store.get('turn', null);
+    $('turn-state').textContent = c ? 'Activado: ' + (c.api ? 'clave de API de Metered' : (c.servers[0].urls[0] || 'servidor propio')) : 'No configurado. Sin él, la conexión falla en algunos wifi y redes móviles.';
+    $('turn-state').className = 'pill ' + (c ? 'ok' : '');
+    $('turn-test').classList.toggle('hidden', !c);
+    $('turn-save').textContent = c ? 'Guardar cambios (vacío = quitar)' : 'Guardar';
+  }
+  async function testTurn() {
+    const list = await loadIce();
+    if (!list.length) { toast('No se pudieron leer los datos del intermediario. Revisa lo que pegaste.', 'warn'); return false; }
+    $('turn-result').textContent = 'Probando…';
+    const ok = await new Promise(res => {
+      let pc; try { pc = new RTCPeerConnection({ iceServers: list, iceTransportPolicy: 'relay' }); } catch { return res(false); }
+      const done = v => { clearTimeout(t); try { pc.close(); } catch {} res(v); };
+      const t = setTimeout(() => done(false), 8000);
+      pc.onicecandidate = e => { if (e.candidate && / relay /.test(e.candidate.candidate)) done(true); };
+      pc.createDataChannel('x'); pc.createOffer().then(o => pc.setLocalDescription(o)).catch(() => done(false));
+    });
+    $('turn-result').textContent = ok ? 'Prueba correcta ✓: el intermediario responde.' : 'El intermediario no respondió. Revisa los datos o tu plan de Metered.';
+    log('Panel: prueba del intermediario · ' + (ok ? 'correcta ✓' : 'falló'));
+    return ok;
+  }
+
   function renderSettings() {
+    renderTurn();
     $('set-name').value = store.get('homeName', 'Mi casa');
     $('set-sound').checked = store.get('sound', true);
     $('set-vibrate').checked = store.get('vibrate', true);
@@ -427,6 +488,19 @@ const Panel = (() => {
     $('set-name').onchange = () => { store.set('homeName', $('set-name').value.trim() || 'Mi casa'); renderPair(); };
     $('set-sound').onchange = e => store.set('sound', e.target.checked);
     $('set-vibrate').onchange = e => store.set('vibrate', e.target.checked);
+    $('turn-save').onclick = async () => {
+      const raw = $('turn-input').value;
+      if (!raw.trim()) {
+        store.del('turn'); store.del('turnLast'); renderTurn(); toast('Intermediario quitado. Recargando…'); setTimeout(() => location.reload(), 900); return;
+      }
+      const cfg = parseTurn(raw);
+      if (!cfg) return toast('No encontré los datos del servidor en lo que pegaste. Copia el bloque completo que muestra Metered.', 'warn');
+      store.set('turn', cfg); turnCache = null; $('turn-input').value = '';
+      renderTurn();
+      const ok = await testTurn();
+      if (ok) { toast('Intermediario guardado y funcionando ✓. Recargando…'); for (const c of live.values()) try { c.conn.send({ t: 'turn', cfg }); } catch {} setTimeout(() => location.reload(), 1500); }
+    };
+    $('turn-test').onclick = testTurn;
     $('ask-notif').onclick = async () => { try { await Notification.requestPermission(); } catch {} renderSettings(); };
     $('clear-all').onclick = async () => { if (await ask('¿Borrar todas las grabaciones y movimientos de este teléfono?')) { await dbClear('clips'); await dbClear('events'); renderActivity(); renderStats(); renderSettings(); } };
     $('new-code').onclick = async () => {
@@ -509,10 +583,12 @@ const Cam = (() => {
     else setStatus(n ? `En vivo · ${n} ${n === 1 ? 'panel' : 'paneles'} mirando` : 'Buscando el panel… ábrelo en tu móvil', n ? 'ok' : '');
   }
 
-  function connectPeer() {
+  async function connectPeer() {
     setStatus('Conectando…');
     if (!window.RTCPeerConnection) { log('Cámara: este navegador no soporta video en directo (WebRTC). Prueba con Chrome actualizado.'); setStatus('Navegador no compatible', 'bad'); return; }
     log('Cámara: conectando al servidor de enlace…');
+    extraIce = await loadIce();
+    if (extraIce.length) log('Cámara: intermediario (TURN) activado');
     peer = new Peer(camId(), peerOpts());
     peer.on('open', () => { log('Cámara: en línea ✓ · casa ' + store.get('home') + ' · buscando el panel'); updateStatus(); tryPanels(); });
     peer.on('disconnected', () => { log('Cámara: se perdió el servidor de enlace, reconectando…'); updateStatus(); setTimeout(() => { try { if (running && !peer.destroyed) peer.reconnect(); } catch {} }, 3000); });
@@ -543,7 +619,12 @@ const Cam = (() => {
       const conn = peer.connect(pid, { reliable: true, serialization: 'binary' });
       const entry = { conn, call: null, since: Date.now() };
       panels.set(pid, entry);
-      conn.on('iceStateChanged', st => log('Cámara · panel ' + n + ': ' + (ICE[st] || st)));
+      conn.on('iceStateChanged', st => {
+        log('Cámara · panel ' + n + ': ' + (ICE[st] || st));
+        clearTimeout(entry.iceT);
+        // si la conexión falla o se corta y no vuelve en 6 s, se cierra y se reintenta enseguida
+        if (st === 'failed' || st === 'disconnected') entry.iceT = setTimeout(() => { try { entry.call?.close(); conn.close(); } catch {} panels.delete(pid); tryPanels(); }, st === 'failed' ? 500 : 6000);
+      });
       conn.on('open', () => {
         panelMissLogged = false;
         log('Cámara: conectada al panel ' + n + ' ✓ · enviando video');
@@ -565,6 +646,10 @@ const Cam = (() => {
     if (!d || typeof d !== 'object') return;
     if (d.t === 'alarm') { alarm = !!d.on; alarm ? sirenOn() : sirenOff(); state(); }
     if (d.t === 'rec') record('manual');
+    if (d.t === 'turn' && d.cfg && JSON.stringify(d.cfg) !== JSON.stringify(store.get('turn', null))) {
+      store.set('turn', d.cfg); turnCache = null;
+      log('Cámara: el panel compartió el intermediario (TURN) ✓ · se usará en las próximas conexiones');
+    }
     if (d.t === 'full') toast('El panel ya tiene diez cámaras.', 'warn');
   }
 

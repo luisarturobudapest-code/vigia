@@ -117,6 +117,14 @@
   <div class="tab hidden" id="t-ajustes">
     <h2>Ajustes</h2>
     <div class="card form">
+      <h3>Intermediario de conexión (TURN)</h3>
+      <p class="hint">Hace que el video llegue aunque el wifi de casa o tu compañía de datos bloqueen la conexión directa. Solo se usa cuando hace falta. Pega aquí el bloque de código completo que te da Metered (o tu clave de API de Metered). Se guarda solo en este teléfono y se pasa a tus cámaras.</p>
+      <span class="pill" id="turn-state"></span>
+      <textarea id="turn-input" rows="5" spellcheck="false" autocomplete="off" placeholder="Pega aquí el bloque de Metered…"></textarea>
+      <div class="btns"><button class="btn primary" id="turn-save">Guardar</button><button class="btn hidden" id="turn-test">Probar</button></div>
+      <p class="hint" id="turn-result"></p>
+    </div>
+    <div class="card form">
       <label for="set-name">Nombre de la casa</label>
       <input id="set-name" maxlength="30">
       <label class="check"><input type="checkbox" id="set-sound"> Pitido al detectar movimiento</label>
