@@ -63,7 +63,7 @@
     <div id="grid" class="grid"></div>
     <div id="empty" class="empty card">
       <h2>Todavía no hay cámaras</h2>
-      <p>Abre «Emparejar», escanea el QR con un teléfono viejo y pulsa «Iniciar cámara». Aparecerá aquí en segundos.</p>
+      <p>Abre «Emparejar», escanea el QR con un teléfono viejo y, en ese teléfono, pulsa «Iniciar cámara». Deja este panel abierto y con la pantalla encendida: la cámara aparecerá aquí en segundos.</p>
       <a class="btn primary" href="#emparejar">Emparejar un teléfono</a>
     </div>
   </div>
@@ -130,6 +130,7 @@
       <button class="btn" id="new-code">Cambiar el código de la casa</button>
       <button class="btn ghost" id="reset-role">Usar este teléfono como cámara</button>
     </div>
+    <details class="card diag"><summary>Diagnóstico de conexión</summary><p class="hint">Si algo no conecta, haz una captura de esto y envíala.</p><pre class="diag-log">Todavía nada.</pre></details>
   </div>
 </section>
 
@@ -180,6 +181,7 @@
         <div class="row-between"><h3>Grabaciones en este teléfono</h3><span class="hint">10 días</span></div>
         <div id="cam-clips" class="list"></div>
       </div>
+      <details class="card diag" open><summary>Diagnóstico de conexión</summary><p class="hint">Si algo no conecta, haz una captura de esto y envíala.</p><pre class="diag-log">Todavía nada.</pre></details>
     </div>
     <button class="btn ghost" id="cam-leave">Usar este teléfono como panel</button>
   </div>

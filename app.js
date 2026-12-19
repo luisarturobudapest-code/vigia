@@ -76,6 +76,26 @@ function playClip(clip) {
 }
 $('player-close').onclick = () => $('player').close();
 
+/* ---------- diagnóstico: lo que va pasando, visible en pantalla ---------- */
+const diag = [];
+function log(msg) {
+  const t = new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  diag.unshift(t + '  ' + msg); diag.length = Math.min(diag.length, 60);
+  for (const el of document.querySelectorAll('.diag-log')) el.textContent = diag.join('\n');
+}
+const ERR = {
+  'peer-unavailable': 'el otro teléfono no está abierto',
+  'unavailable-id': 'ese nombre de conexión ya está en uso',
+  network: 'sin conexión con el servidor de enlace',
+  'server-error': 'el servidor de enlace falló',
+  'socket-error': 'error de conexión con el servidor de enlace',
+  'socket-closed': 'se cerró la conexión con el servidor de enlace',
+  'browser-incompatible': 'este navegador no soporta video en directo (WebRTC)',
+  webrtc: 'falló la conexión directa entre teléfonos'
+};
+const errText = e => (ERR[e?.type] || e?.type || 'error') + (e?.message ? ' (' + String(e.message).slice(0, 90) + ')' : '');
+const ICE = { checking: 'buscando camino entre teléfonos…', connected: 'conexión directa lista ✓', completed: 'conexión directa lista ✓', disconnected: 'conexión directa interrumpida', failed: 'NO se pudo conectar directamente (la red bloquea la conexión)', closed: 'conexión cerrada' };
+
 /* ---------- sonido ---------- */
 let actx;
 function audio() { try { actx ||= new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch {} return actx; }
@@ -169,15 +189,19 @@ const Panel = (() => {
     myN = n;
     setStatus('Conectando…');
     peer = new Peer(panelId(n), peerOpts());
-    peer.on('open', () => setStatus('En línea · panel ' + n, 'ok'));
-    peer.on('connection', onConn);
+    log('Panel: conectando al servidor de enlace como panel ' + n + '…');
+    peer.on('open', () => { setStatus('En línea · panel ' + n, 'ok'); log('Panel: en línea ✓ · casa ' + store.get('home') + ' · esperando cámaras'); });
+    peer.on('connection', c => { log('Panel: una cámara está llamando…'); toast('Una cámara se está conectando…'); onConn(c); });
     peer.on('call', call => {
+      log('Panel: recibiendo video de una cámara…');
+      call.on('iceStateChanged', st => log('Panel · video: ' + (ICE[st] || st)));
       call.answer();
       call.on('stream', s => { const c = live.get(call.peer); if (c) { c.stream = s; c.call = call; renderGrid(); } else pending.set(call.peer, { s, call }); });
       call.on('close', () => {});
     });
-    peer.on('disconnected', () => { setStatus('Reconectando…', 'bad'); setTimeout(() => { try { if (!peer.destroyed) peer.reconnect(); } catch {} }, 3000); });
+    peer.on('disconnected', () => { setStatus('Reconectando…', 'bad'); log('Panel: se perdió el servidor de enlace, reconectando…'); setTimeout(() => { try { if (!peer.destroyed) peer.reconnect(); } catch {} }, 3000); });
     peer.on('error', e => {
+      log('Panel: error · ' + errText(e));
       if (e.type === 'unavailable-id') {
         peer.destroy();
         if (n < MAX_PANELS) return connect(n + 1);
@@ -193,7 +217,11 @@ const Panel = (() => {
   function setStatus(t, k = '') { const p = $('panel-status'); p.textContent = t; p.className = 'pill ' + k; }
 
   function onConn(conn) {
+    conn.on('iceStateChanged', st => log('Panel · datos: ' + (ICE[st] || st)));
+    let opened = false;
+    setTimeout(() => { if (!opened) { log('Panel: la cámara no terminó de conectar en 20 s. Si ves «NO se pudo conectar directamente», la red bloquea la conexión.'); toast('Una cámara no logró conectarse. Mira Ajustes → Diagnóstico.', 'warn'); } }, 20000);
     conn.on('open', () => {
+      opened = true; log('Panel: cámara conectada ✓');
       if (!live.has(conn.peer) && live.size >= MAX_CAMS) { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 500); return; }
       const old = live.get(conn.peer); if (old && old.conn !== conn) try { old.conn.close(); } catch {}
       const pv = pending.get(conn.peer); pending.delete(conn.peer);
@@ -202,7 +230,7 @@ const Panel = (() => {
     });
     conn.on('data', d => onData(conn, d));
     conn.on('close', () => { const c = live.get(conn.peer); if (c && c.conn === conn) { live.delete(conn.peer); renderGrid(); } });
-    conn.on('error', () => {});
+    conn.on('error', e => log('Panel: error con una cámara · ' + errText(e)));
   }
 
   async function onData(conn, d) {
@@ -210,6 +238,7 @@ const Panel = (() => {
     const id = conn.peer, c = live.get(id);
     if (d.t === 'hello') {
       known[id] = { name: String(d.name || 'Cámara').slice(0, 24), lastSeen: Date.now(), dest: d.dest };
+      log('Panel: «' + known[id].name + '» emparejada ✓');
       saveKnown(); renderGrid();
     } else if (d.t === 'state' && c) {
       c.alarm = !!d.alarm; c.rec = !!d.rec; if (d.name) known[id].name = String(d.name).slice(0, 24);
@@ -346,6 +375,11 @@ const Panel = (() => {
   }
 
   function bindUi() {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || !peer) return;
+      if (peer.destroyed) { log('Panel: volviendo, reconectando…'); connect(1); }
+      else if (peer.disconnected) { log('Panel: volviendo, reconectando…'); try { peer.reconnect(); } catch {} }
+    });
     addEventListener('hashchange', () => { if (store.get('role') === 'panel') tab(location.hash.slice(1)); });
     document.addEventListener('pointerdown', () => audio(), { once: true });
     $('grid').addEventListener('click', async e => {
@@ -394,6 +428,7 @@ const Panel = (() => {
 const Cam = (() => {
   let peer = null, stream = null, running = false, retryT = 0, motionT = 0, wake = null;
   const panels = new Map(); // panelPeerId -> {conn, call}
+  let panelMissLogged = false;
   let alarm = false, recording = false, lastMotion = 0, prev = null, warm = 0;
   const cfg = () => ({ name: $('cam-name').value.trim() || 'Cámara', facing: $('cam-facing').value, sens: $('cam-sens').value, dest: $('cam-dest').value, audio: $('cam-audio').checked });
   let bound = false;
@@ -454,17 +489,24 @@ const Cam = (() => {
     if (!running) return;
     const n = [...panels.values()].filter(p => p.conn.open).length;
     if (!peer || peer.disconnected) setStatus('Sin conexión, reintentando…', 'bad');
-    else setStatus(n ? `En vivo · ${n} ${n === 1 ? 'panel' : 'paneles'} mirando` : 'Vigilando · esperando al panel', n ? 'ok' : '');
+    else setStatus(n ? `En vivo · ${n} ${n === 1 ? 'panel' : 'paneles'} mirando` : 'Buscando el panel… ábrelo en tu móvil', n ? 'ok' : '');
   }
 
   function connectPeer() {
     setStatus('Conectando…');
+    if (!window.RTCPeerConnection) { log('Cámara: este navegador no soporta video en directo (WebRTC). Prueba con Chrome actualizado.'); setStatus('Navegador no compatible', 'bad'); return; }
+    log('Cámara: conectando al servidor de enlace…');
     peer = new Peer(camId(), peerOpts());
-    peer.on('open', () => { updateStatus(); tryPanels(); });
-    peer.on('disconnected', () => { updateStatus(); setTimeout(() => { try { if (running && !peer.destroyed) peer.reconnect(); } catch {} }, 3000); });
+    peer.on('open', () => { log('Cámara: en línea ✓ · casa ' + store.get('home') + ' · buscando el panel'); updateStatus(); tryPanels(); });
+    peer.on('disconnected', () => { log('Cámara: se perdió el servidor de enlace, reconectando…'); updateStatus(); setTimeout(() => { try { if (running && !peer.destroyed) peer.reconnect(); } catch {} }, 3000); });
     peer.on('connection', c => c.close()); // solo la cámara inicia conexiones
     peer.on('error', e => {
-      if (e.type === 'peer-unavailable') return; // el panel no está abierto: normal
+      if (e.type === 'peer-unavailable') { // el panel no está abierto: normal para el panel 2
+        const m = String(e.message || '').match(/-p(\d)$/);
+        if (!m || m[1] === '1') { if (!panelMissLogged) log('Cámara: el panel no está abierto. Abre Vigía en el teléfono panel y deja la pantalla encendida.'); panelMissLogged = true; }
+        return;
+      }
+      log('Cámara: error · ' + errText(e));
       if (e.type === 'unavailable-id') { store.del('camId'); try { peer.destroy(); } catch {} return setTimeout(() => running && connectPeer(), 2000); }
       if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) {
         updateStatus();
@@ -484,14 +526,18 @@ const Cam = (() => {
       const conn = peer.connect(pid, { reliable: true, serialization: 'binary' });
       const entry = { conn, call: null, since: Date.now() };
       panels.set(pid, entry);
+      conn.on('iceStateChanged', st => log('Cámara · panel ' + n + ': ' + (ICE[st] || st)));
       conn.on('open', () => {
+        panelMissLogged = false;
+        log('Cámara: conectada al panel ' + n + ' ✓ · enviando video');
         sendHello(conn);
         entry.call = peer.call(pid, stream);
+        entry.call?.on('iceStateChanged', st => log('Cámara · video al panel ' + n + ': ' + (ICE[st] || st)));
         updateStatus();
       });
       conn.on('data', d => onCmd(conn, d));
       conn.on('close', () => { if (panels.get(pid) === entry) { try { entry.call?.close(); } catch {} panels.delete(pid); } updateStatus(); });
-      conn.on('error', () => {});
+      conn.on('error', e => log('Cámara: error con el panel ' + n + ' · ' + errText(e)));
     }
   }
   function sendHello(conn) { const c = cfg(); conn.send({ t: 'hello', name: c.name, dest: c.dest }); conn.send({ t: 'state', alarm, rec: recording }); }
@@ -590,7 +636,11 @@ const Cam = (() => {
   async function keepAwake() {
     try { wake = await navigator.wakeLock?.request('screen'); } catch {}
   }
-  document.addEventListener('visibilitychange', () => { if (running && document.visibilityState === 'visible') keepAwake(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!running || document.visibilityState !== 'visible') return;
+    keepAwake();
+    if (peer && (peer.destroyed || peer.disconnected)) { log('Cámara: volviendo, reconectando…'); try { peer.destroyed ? connectPeer() : peer.reconnect(); } catch {} }
+  });
 
   async function flip() {
     if (!stream) return;
