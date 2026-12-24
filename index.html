@@ -81,7 +81,7 @@
     </div>
     <div class="seg" id="act-filter">
       <button data-f="clips" class="on">Grabaciones</button>
-      <button data-f="events">Movimientos</button>
+      <button data-f="events">Avisos</button>
     </div>
     <div id="act-list" class="list"></div>
   </div>
@@ -117,6 +117,20 @@
   <div class="tab hidden" id="t-ajustes">
     <h2>Ajustes</h2>
     <div class="card form">
+      <h3>Avisos con el panel cerrado (Telegram)</h3>
+      <p class="hint">Cuando no tengas Vigía a la vista, las cámaras te escriben por Telegram.</p>
+      <ol class="hint">
+        <li>En Telegram, abre @BotFather, envía /newbot y sigue los pasos.</li>
+        <li>Abre el bot que has creado y pulsa «Iniciar».</li>
+        <li>Copia aquí la clave que te dio BotFather. No la compartas con nadie.</li>
+      </ol>
+      <span class="pill" id="tg-state"></span>
+      <input id="tg-token" type="password" autocomplete="off" spellcheck="false" aria-label="Clave del bot de Telegram" placeholder="Clave del bot">
+      <div class="btns"><button class="btn primary" id="tg-connect">Conectar</button><button class="btn hidden" id="tg-test">Probar</button><button class="btn ghost hidden" id="tg-off">Quitar</button></div>
+      <label class="check hidden" id="tg-clips-row"><input type="checkbox" id="tg-clips"> Enviar también el video (queda guardado en Telegram)</label>
+      <p class="hint" id="tg-result" aria-live="polite"></p>
+    </div>
+    <div class="card form">
       <h3>Intermediario de conexión (TURN)</h3>
       <p class="hint">Hace que el video llegue aunque el wifi de casa o tu compañía de datos bloqueen la conexión directa. Solo se usa cuando hace falta. Pega aquí el bloque de código completo que te da Metered (o tu clave de API de Metered). Se guarda solo en este teléfono y se pasa a tus cámaras.</p>
       <span class="pill" id="turn-state"></span>
@@ -127,8 +141,8 @@
     <div class="card form">
       <label for="set-name">Nombre de la casa</label>
       <input id="set-name" maxlength="30">
-      <label class="check"><input type="checkbox" id="set-sound"> Pitido al detectar movimiento</label>
-      <label class="check"><input type="checkbox" id="set-vibrate"> Vibrar al detectar movimiento</label>
+      <label class="check"><input type="checkbox" id="set-sound"> Pitido con cada aviso</label>
+      <label class="check"><input type="checkbox" id="set-vibrate"> Vibrar con cada aviso</label>
       <button class="btn" id="ask-notif">Activar notificaciones</button>
       <p class="hint" id="notif-state"></p>
     </div>
@@ -172,13 +186,15 @@
           <select id="cam-sens"><option value="low">Baja</option><option value="mid" selected>Media</option><option value="high">Alta</option></select>
         </div>
       </div>
-      <label for="cam-dest">Al detectar movimiento, guardar el clip en</label>
+      <label for="cam-dest">Al detectar algo, guardar el clip en</label>
       <select id="cam-dest">
-        <option value="panel">El panel (se envía al teléfono que mira)</option>
+        <option value="both">Los dos (recomendado)</option>
+        <option value="panel">El panel (aquí solo hasta que lo reciba)</option>
         <option value="local">Este teléfono</option>
-        <option value="both">Los dos</option>
         <option value="none">No grabar, solo avisar</option>
       </select>
+      <label for="cam-noise">Avisar si hay ruido fuerte (llanto, gritos, golpes)</label>
+      <select id="cam-noise"><option value="off">No</option><option value="low">Solo muy fuerte</option><option value="mid">Normal</option><option value="high">Muy sensible</option></select>
       <label class="check"><input type="checkbox" id="cam-audio"> Transmitir también sonido</label>
       <button class="btn primary big" id="cam-start" type="submit">Iniciar cámara</button>
       <p class="hint" id="cam-home"></p>

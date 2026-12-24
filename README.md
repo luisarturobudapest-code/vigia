@@ -19,8 +19,10 @@ El video va directo entre teléfonos por WebRTC. Para que se encuentren se usa e
 ## Límites
 
 - La cámara debe tener la app abierta en pantalla (puede ponerse en «Pantalla negra»). Si el sistema la cierra, deja de vigilar.
-- Los avisos llegan mientras el panel está abierto o en segundo plano reciente. Para avisos con la app cerrada hace falta un servidor de notificaciones (siguiente fase).
-- Detecta movimiento, no reconoce caras.
+- Con el panel cerrado, los avisos llegan por Telegram si se configura en Ajustes. Los clips y avisos quedan en la cámara y se entregan al volver a abrir el panel (los 30 clips más recientes).
+- Si una cámara se apaga del todo mientras el panel está cerrado, nadie avisa: el silencio no significa que todo vaya bien.
+- No sustituye a un adulto cuidando a un niño.
+- Detecta movimiento y volumen de sonido; no reconoce caras ni distingue un llanto de otro ruido.
 - Fuera de la red de casa, algunas redes móviles bloquean la conexión directa; para esos casos hace falta un servidor TURN (siguiente fase).
 - Requiere Android 7+ con Chrome actualizado o iPhone con iOS 14.5+.
 
