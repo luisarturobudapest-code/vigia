@@ -4,7 +4,7 @@
 'use strict';
 {
 const MAX_CAMS = 10, MAX_PANELS = 2, RETENTION_DAYS = 10, CLIP_SECONDS = 10, PROTO = 5;
-const VERSION = 'vigia-v5'; // igual que CACHE en sw.js: si difieren, hay versión nueva publicada
+const VERSION = 'vigia-v6'; // igual que CACHE en sw.js: si difieren, hay versión nueva publicada
 const EVENT_LABEL = { motion: 'Movimiento', noise: 'Ruido fuerte', lost: 'Cámara sin señal', stopped: 'Cámara detenida', hidden: 'Vigía salió de la pantalla', sensor: 'La cámara dejó de dar imagen', battery: 'Batería baja' };
 const reasonText = r => ({ manual: 'manual', noise: 'ruido' }[r] || 'movimiento');
 const $ = id => document.getElementById(id);
@@ -413,7 +413,7 @@ const Panel = (() => {
       if (c) c.busyUntil = 0;
       await dbPut('clips', { id: d.id ? id + ':' + d.id : uid(), ts: d.ts || Date.now(), cam: id, camName: known[id]?.name || 'Cámara', reason: d.reason || 'motion', mime: d.mime, blob, size: blob.size });
       if (d.id) conn.send({ t: 'ack', clip: d.id }); // la cámara no borra su copia hasta recibir esto
-      toast('Grabación recibida de ' + (known[id]?.name || 'una cámara'));
+      if (!viewing) toast('Grabación recibida de ' + (known[id]?.name || 'una cámara'));
       renderStats(); if (actFilter === 'clips') renderActivity();
     }
   }
@@ -443,6 +443,7 @@ const Panel = (() => {
     $('empty').classList.toggle('hidden', ids.length > 0);
     // conservar los <video> existentes para no cortar la imagen
     const keep = new Map([...grid.querySelectorAll('.tile')].map(t => [t.dataset.id, t]));
+    let pos = 0;
     for (const id of ids) {
       const c = live.get(id), k = known[id] || { name: 'Cámara' };
       let t = keep.get(id);
@@ -459,7 +460,8 @@ const Panel = (() => {
           </div>`;
       }
       keep.delete(id);
-      grid.append(t);
+      if (grid.children[pos] !== t) grid.insertBefore(t, grid.children[pos] || null);
+      pos++;
       const v = t.querySelector('video');
       if (c?.stream && v.srcObject !== c.stream) { v.srcObject = c.stream; v.play().catch(() => {}); }
       if (!c?.stream && v.srcObject) v.srcObject = null;
@@ -478,7 +480,59 @@ const Panel = (() => {
       t.querySelector('[data-a=sound]').textContent = v.muted ? 'Sonido' : 'Silenciar';
     }
     for (const t of keep.values()) t.remove();
+    renderViewer();
     renderStats();
+  }
+
+  /* --- visor: una cámara a pantalla completa. Solo se cierra con «Atrás» (el de la app o el del teléfono) --- */
+  let viewing = null, viewWake = null;
+  const fs = () => document.fullscreenElement || document.webkitFullscreenElement;
+  const tileVideo = id => [...document.querySelectorAll('#grid .tile')].find(t => t.dataset.id === id)?.querySelector('video');
+  function openViewer(id) {
+    if (viewing || !live.has(id)) return;
+    viewing = id;
+    const v = $('viewer-video'), tv = tileVideo(id);
+    v.muted = tv ? tv.muted : true; if (tv) tv.muted = true;
+    history.pushState({ viewer: true }, '');
+    $('viewer').classList.remove('hidden'); document.body.classList.add('viewing');
+    const el = document.documentElement; // toda la página, para que los avisos de otras cámaras se vean encima
+    try { (el.requestFullscreen?.({ navigationUI: 'hide' }) || el.webkitRequestFullscreen?.())?.catch?.(() => {}); } catch {}
+    viewerAwake(); renderViewer();
+  }
+  function closeViewer() {
+    if (!viewing) return;
+    const v = $('viewer-video'), tv = tileVideo(viewing); if (tv) tv.muted = v.muted;
+    viewing = null; v.srcObject = null;
+    $('viewer').classList.add('hidden'); document.body.classList.remove('viewing');
+    if (fs()) try { (document.exitFullscreen || document.webkitExitFullscreen).call(document)?.catch?.(() => {}); } catch {}
+    try { viewWake?.release(); } catch {} viewWake = null;
+    if (history.state?.viewer) history.back();
+    renderGrid();
+  }
+  async function viewerAwake() {
+    if (!viewing || (viewWake && !viewWake.released)) return;
+    try { viewWake = await navigator.wakeLock?.request('screen'); if (!viewing) { viewWake?.release(); viewWake = null; } } catch {}
+  }
+  function renderViewer() {
+    if (!viewing) return;
+    const c = live.get(viewing), v = $('viewer-video');
+    if (c?.stream && v.srcObject !== c.stream) { v.srcObject = c.stream; v.play().catch(() => {}); }
+    $('viewer-name').textContent = known[viewing]?.name || 'Cámara';
+    $('viewer-off').classList.toggle('hidden', !!c?.stream);
+    $('viewer-off').textContent = c ? 'Conectando video…' : 'Sin señal. Volverá aquí en cuanto se conecte.';
+    $('viewer-badge').innerHTML = (c && Date.now() - c.motion < 8000 ? `<span class="pill motion">${c.kind === 'noise' ? 'Ruido' : 'Movimiento'}</span>` : '') + (c?.rec ? '<span class="pill rec">● Grabando</span>' : '');
+    $('viewer-alarm').textContent = c?.alarm ? 'Parar alarma' : 'Alarma'; $('viewer-alarm').classList.toggle('on', !!c?.alarm);
+    $('viewer-sound').textContent = v.muted ? 'Sonido' : 'Silenciar';
+    for (const b of ['viewer-alarm', 'viewer-rec', 'viewer-sound']) $(b).disabled = !c;
+  }
+  function bindViewer() {
+    $('viewer-back').onclick = closeViewer;
+    addEventListener('popstate', closeViewer);
+    const onFs = () => { if (viewing && !fs() && document.visibilityState === 'visible') closeViewer(); }; // «Atrás» del teléfono
+    document.addEventListener('fullscreenchange', onFs); document.addEventListener('webkitfullscreenchange', onFs);
+    $('viewer-alarm').onclick = () => { const c = live.get(viewing); if (c) send(viewing, { t: 'alarm', on: !c.alarm }); };
+    $('viewer-rec').onclick = () => { send(viewing, { t: 'rec' }); toast('Grabando ' + CLIP_SECONDS + ' s en ' + known[viewing]?.name); };
+    $('viewer-sound').onclick = () => { const v = $('viewer-video'); v.muted = !v.muted; v.play().catch(() => {}); renderViewer(); };
   }
 
   async function renderStats() {
@@ -594,11 +648,14 @@ const Panel = (() => {
   }
 
   function bindUi() {
+    if (history.state?.viewer) history.replaceState(null, '');
+    bindViewer();
     document.addEventListener('visibilitychange', () => {
       for (const c of live.values()) pong(c.conn); // la cámara sabe así si alguien está mirando
       if (document.visibilityState !== 'visible' || !peer) return;
       watch();
-      if (!document.querySelector('dialog[open]') && !$('tg-token').value && !$('turn-input').value && applyUpdate()) return;
+      viewerAwake();
+      if (!viewing && !document.querySelector('dialog[open]') && !$('tg-token').value && !$('turn-input').value && applyUpdate()) return;
       if (peer.destroyed) { log('Panel: volviendo, reconectando…'); connect(1); }
       else if (peer.disconnected) { log('Panel: volviendo, reconectando…'); try { peer.reconnect(); } catch {} }
     });
@@ -611,7 +668,7 @@ const Panel = (() => {
       if (a === 'alarm' && c) send(id, { t: 'alarm', on: !c.alarm });
       if (a === 'rec' && c) { send(id, { t: 'rec' }); toast('Grabando ' + CLIP_SECONDS + ' s en ' + known[id]?.name); }
       if (a === 'sound') { v.muted = !v.muted; if (!v.muted) v.play().catch(() => {}); renderGrid(); }
-      if (a === 'full') { const el = t.querySelector('.vid'); (el.requestFullscreen?.() || v.webkitEnterFullscreen?.())?.catch?.(() => {}); }
+      if (a === 'full') openViewer(id);
       if (a === 'forget' && await ask(`¿Quitar «${known[id]?.name}» de la lista? Si vuelve a conectarse aparecerá de nuevo.`)) {
         delete known[id]; saveKnown(); if (c) send(id, { t: 'bye' }); renderGrid();
       }

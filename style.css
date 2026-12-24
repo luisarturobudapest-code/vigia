@@ -104,3 +104,17 @@ dialog::backdrop{background:#000b}
 .browser-warn{background:#3b2a0e;border-bottom:2px solid var(--amber);padding:14px 16px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 .browser-warn p{margin:0;color:#f3e2c4;font-size:15px}
 textarea{font:13px/1.4 ui-monospace,monospace;color:var(--ink);background:#0a0f0d;border:1px solid var(--line);border-radius:10px;padding:10px;width:100%;resize:vertical}
+
+/* visor a pantalla completa */
+.viewer{position:fixed;inset:0;z-index:40;background:#000}
+.viewer.hidden{display:none}
+.viewer video{width:100%;height:100%;object-fit:contain;display:block}
+.viewer-off{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--mute);background:#000}
+.viewer-off.hidden{display:none}
+.viewer-top,.viewer-bottom{position:absolute;left:0;right:0;display:flex;align-items:center;gap:10px;padding:12px}
+.viewer-top{top:0;padding-top:max(12px,env(safe-area-inset-top));text-shadow:0 1px 4px #000}
+.viewer-top b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.viewer-bottom{bottom:0;padding-bottom:max(12px,env(safe-area-inset-bottom));justify-content:center;flex-wrap:wrap}
+body.viewing{overflow:hidden}
+.toasts{pointer-events:none}
+body.viewing .toasts{bottom:auto;top:calc(72px + env(safe-area-inset-top))}

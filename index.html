@@ -218,6 +218,14 @@
   <div id="dim" class="dim hidden"><span>Vigía sigue vigilando · toca dos veces</span></div>
 </section>
 
+<!-- Visor: una cámara a pantalla completa -->
+<div id="viewer" class="viewer hidden">
+  <video id="viewer-video" playsinline autoplay muted></video>
+  <div id="viewer-off" class="viewer-off hidden"></div>
+  <div class="viewer-top"><button class="btn" id="viewer-back">← Atrás</button><b id="viewer-name"></b><span id="viewer-badge"></span></div>
+  <div class="viewer-bottom"><button class="btn" id="viewer-alarm">Alarma</button><button class="btn" id="viewer-rec">Grabar 10 s</button><button class="btn" id="viewer-sound">Sonido</button></div>
+</div>
+
 <div id="alarm-banner" class="alarm-banner hidden">ALARMA ACTIVADA DESDE EL PANEL</div>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <dialog id="dlg"><form method="dialog"><p id="dlg-text"></p><div class="btns"><button class="btn" value="no">Cancelar</button><button class="btn primary" value="yes">Aceptar</button></div></form></dialog>
