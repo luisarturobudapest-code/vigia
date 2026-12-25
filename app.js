@@ -4,7 +4,7 @@
 'use strict';
 {
 const MAX_CAMS = 10, MAX_PANELS = 2, RETENTION_DAYS = 10, CLIP_SECONDS = 10, PROTO = 7;
-const VERSION = 'vigia-v7'; // igual que CACHE en sw.js: si difieren, hay versión nueva publicada
+const VERSION = 'vigia-v8'; // igual que CACHE en sw.js: si difieren, hay versión nueva publicada
 const EVENT_LABEL = { motion: 'Movimiento', noise: 'Ruido fuerte', lost: 'Cámara sin señal', stopped: 'Cámara detenida', hidden: 'Vigía salió de la pantalla', sensor: 'La cámara dejó de dar imagen', battery: 'Batería baja' };
 const reasonText = r => ({ manual: 'manual', noise: 'ruido' }[r] || 'movimiento');
 const $ = id => document.getElementById(id);
@@ -183,8 +183,9 @@ function peerOpts() {
 async function tgApi(token, method, fields = {}) {
   const f = new FormData();
   for (const [k, v] of Object.entries(fields)) Array.isArray(v) ? f.append(k, v[0], v[1]) : f.append(k, v);
-  const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, { method: 'POST', body: f });
-  const j = await res.json();
+  // sin campos se pide por GET: un formulario vacío puede volver con la respuesta en blanco
+  const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, Object.keys(fields).length ? { method: 'POST', body: f } : { cache: 'no-store' });
+  let j; try { j = JSON.parse(await res.text()); } catch { throw new Error('respuesta no válida (código ' + res.status + ')'); }
   if (!j.ok) throw new Error(j.description || 'error ' + res.status);
   return j.result;
 }
