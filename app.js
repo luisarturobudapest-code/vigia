@@ -3,8 +3,8 @@
    El video va directo entre teléfonos por WebRTC; PeerJS solo hace la presentación inicial. */
 'use strict';
 {
-const MAX_CAMS = 10, MAX_PANELS = 2, RETENTION_DAYS = 10, CLIP_SECONDS = 10, PROTO = 5;
-const VERSION = 'vigia-v6'; // igual que CACHE en sw.js: si difieren, hay versión nueva publicada
+const MAX_CAMS = 10, MAX_PANELS = 2, RETENTION_DAYS = 10, CLIP_SECONDS = 10, PROTO = 7;
+const VERSION = 'vigia-v7'; // igual que CACHE en sw.js: si difieren, hay versión nueva publicada
 const EVENT_LABEL = { motion: 'Movimiento', noise: 'Ruido fuerte', lost: 'Cámara sin señal', stopped: 'Cámara detenida', hidden: 'Vigía salió de la pantalla', sensor: 'La cámara dejó de dar imagen', battery: 'Batería baja' };
 const reasonText = r => ({ manual: 'manual', noise: 'ruido' }[r] || 'movimiento');
 const $ = id => document.getElementById(id);
@@ -161,6 +161,15 @@ async function loadIce() {
     return store.get('turnLast', []);
   }
   return [];
+}
+function relayWorks(list) {
+  return new Promise(res => {
+    let pc; try { pc = new RTCPeerConnection({ iceServers: list, iceTransportPolicy: 'relay' }); } catch { return res(false); }
+    const done = v => { clearTimeout(t); try { pc.close(); } catch {} res(v); };
+    const t = setTimeout(() => done(false), 8000);
+    pc.onicecandidate = e => { if (e.candidate && / relay /.test(e.candidate.candidate)) done(true); };
+    pc.createDataChannel('x'); pc.createOffer().then(o => pc.setLocalDescription(o)).catch(() => done(false));
+  });
 }
 let extraIce = [];
 function peerOpts() {
@@ -345,15 +354,31 @@ const Panel = (() => {
     if (actFilter === 'events') renderActivity();
   }
 
+  /* --- la cámara llama pero no entra: se averigua por qué y se muestra en su recuadro --- */
+  const tries = new Map(), why = new Map(); let lastExplain = 0;
+  async function explain(id) {
+    if (live.has(id) || Date.now() - lastExplain < 20000) return;
+    lastExplain = Date.now(); turnCache = null;
+    const list = await loadIce();
+    const msg = !store.get('turn', null) ? 'La cámara llama, pero la red bloquea el video. Falta configurar el intermediario (TURN) en Ajustes.'
+      : !list.length || !await relayWorks(list) ? 'La cámara llama, pero la red bloquea el video y el intermediario (TURN) no responde. Mira en Metered si se agotó el límite del mes.'
+      : 'La cámara llama, pero no termina de conectar. El intermediario responde: revisa el internet de ese teléfono.';
+    if (list.length && peer?.options?.config) peer.options.config.iceServers = [...STUN, ...(extraIce = list)];
+    if (live.has(id)) return;
+    why.set(id, msg); log('Panel: «' + (known[id]?.name || 'cámara nueva') + '» · ' + msg);
+    if (!known[id]) toast(msg, 'warn');
+    renderGrid();
+  }
+
   function onConn(conn) {
     conn.on('iceStateChanged', st => {
       log('Panel · datos: ' + (ICE[st] || st));
-      if (st === 'failed') try { conn.close(); } catch {}
+      if (st === 'failed') { if (!opened) explain(conn.peer); try { conn.close(); } catch {} }
     });
-    let opened = false;
-    setTimeout(() => { if (!opened) { log('Panel: la cámara no terminó de conectar en 20 s. Si ves «NO se pudo conectar directamente», la red bloquea la conexión.'); toast('Una cámara no logró conectarse. Mira Ajustes → Diagnóstico.', 'warn'); } }, 20000);
+    let opened = false; tries.set(conn.peer, Date.now()); renderGrid();
+    setTimeout(() => { if (!opened && !live.has(conn.peer)) explain(conn.peer); }, 25000);
     conn.on('open', () => {
-      opened = true; log('Panel: cámara conectada ✓');
+      opened = true; tries.delete(conn.peer); why.delete(conn.peer); log('Panel: cámara conectada ✓');
       if (!live.has(conn.peer) && live.size >= MAX_CAMS) { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 500); return; }
       const old = live.get(conn.peer); if (old && old.conn !== conn) try { old.conn.close(); } catch {}
       const pv = pending.get(conn.peer); pending.delete(conn.peer);
@@ -408,6 +433,11 @@ const Panel = (() => {
       if (d.id) conn.send({ t: 'ack', events: [d.id] });
       alertMotion(name, type);
       renderStats(); if (actFilter === 'events') renderActivity();
+    } else if (d.t === 'part' && d.data && c) {
+      if (d.i === 0) c.parts = { id: d.id, list: [], meta: d };
+      if (c.parts?.id !== d.id || c.parts.list.length !== d.i) return;
+      c.parts.list.push(d.data);
+      if (d.i === d.n - 1) { const { list, meta } = c.parts; c.parts = null; await onData(conn, { t: 'clip', id: meta.id, ts: meta.ts, mime: meta.mime, reason: meta.reason, data: new Blob(list) }); }
     } else if (d.t === 'clip' && d.data) {
       const blob = new Blob([d.data], { type: d.mime || 'video/webm' });
       if (c) c.busyUntil = 0;
@@ -435,6 +465,8 @@ const Panel = (() => {
 
   /* --- render --- */
   function renderAll() { renderGrid(); renderStats(); renderPair(); renderSettings(); renderActivity(); }
+
+  const offText = (id, k) => (Date.now() - (tries.get(id) || 0) < 90000 && why.get(id)) || (Date.now() - (tries.get(id) || 0) < 40000 ? 'La cámara está llamando, conectando…' : 'Desconectada · visto ' + (k.lastSeen ? fmtTime(k.lastSeen) : 'nunca'));
 
   function renderGrid() {
     const grid = $('grid');
@@ -467,7 +499,7 @@ const Panel = (() => {
       if (!c?.stream && v.srcObject) v.srcObject = null;
       const off = t.querySelector('.off');
       off.classList.toggle('hidden', !!c?.stream);
-      off.textContent = c ? 'Conectando video…' : 'Desconectada · visto ' + (k.lastSeen ? fmtTime(k.lastSeen) : 'nunca');
+      off.textContent = c ? 'Conectando video…' : offText(id, k);
       t.querySelector('.meta b').textContent = k.name;
       const pill = t.querySelector('.meta .pill');
       pill.textContent = c ? 'En vivo' : 'Sin conexión'; pill.className = 'pill ' + (c ? 'ok' : 'bad');
@@ -519,7 +551,7 @@ const Panel = (() => {
     if (c?.stream && v.srcObject !== c.stream) { v.srcObject = c.stream; v.play().catch(() => {}); }
     $('viewer-name').textContent = known[viewing]?.name || 'Cámara';
     $('viewer-off').classList.toggle('hidden', !!c?.stream);
-    $('viewer-off').textContent = c ? 'Conectando video…' : 'Sin señal. Volverá aquí en cuanto se conecte.';
+    $('viewer-off').textContent = c ? 'Conectando video…' : offText(viewing, known[viewing] || {}) + ' Volverá aquí en cuanto se conecte.';
     $('viewer-badge').innerHTML = (c && Date.now() - c.motion < 8000 ? `<span class="pill motion">${c.kind === 'noise' ? 'Ruido' : 'Movimiento'}</span>` : '') + (c?.rec ? '<span class="pill rec">● Grabando</span>' : '');
     $('viewer-alarm').textContent = c?.alarm ? 'Parar alarma' : 'Alarma'; $('viewer-alarm').classList.toggle('on', !!c?.alarm);
     $('viewer-sound').textContent = v.muted ? 'Sonido' : 'Silenciar';
@@ -584,13 +616,7 @@ const Panel = (() => {
     const list = await loadIce();
     if (!list.length) { toast('No se pudieron leer los datos del intermediario. Revisa lo que pegaste.', 'warn'); return false; }
     $('turn-result').textContent = 'Probando…';
-    const ok = await new Promise(res => {
-      let pc; try { pc = new RTCPeerConnection({ iceServers: list, iceTransportPolicy: 'relay' }); } catch { return res(false); }
-      const done = v => { clearTimeout(t); try { pc.close(); } catch {} res(v); };
-      const t = setTimeout(() => done(false), 8000);
-      pc.onicecandidate = e => { if (e.candidate && / relay /.test(e.candidate.candidate)) done(true); };
-      pc.createDataChannel('x'); pc.createOffer().then(o => pc.setLocalDescription(o)).catch(() => done(false));
-    });
+    const ok = await relayWorks(list);
     $('turn-result').textContent = ok ? 'Prueba correcta ✓: el intermediario responde.' : 'El intermediario no respondió. Revisa los datos o tu plan de Metered.';
     log('Panel: prueba del intermediario · ' + (ok ? 'correcta ✓' : 'falló'));
     return ok;
@@ -770,7 +796,7 @@ const Cam = (() => {
     try { stream = await getStream(c); }
     catch (e) { setStatus('Sin permiso de cámara', 'bad'); toast('No se pudo abrir la cámara: ' + (e.name === 'NotAllowedError' ? 'permiso denegado. Actívalo en los ajustes del navegador.' : e.message), 'warn'); return; }
     $('cam-video').srcObject = stream;
-    startedAt = Date.now(); idTries = 0;
+    startedAt = silentSince = Date.now(); idTries = 0;
     running = true; store.set('camOn', true); sensorOk = true;
     navigator.storage?.persist?.().catch(() => {});
     watchBattery(); setupNoise();
@@ -826,7 +852,9 @@ const Cam = (() => {
     peer.on('connection', c => c.close()); // solo la cámara inicia conexiones
     peer.on('error', e => {
       if (e.type === 'peer-unavailable') { // el panel no está abierto: normal para el panel 2
+        silentSince = Date.now();
         const m = String(e.message || '').match(/-p(\d)$/);
+        const miss = m && panels.get(panelId(m[1])); if (miss && !miss.conn.open) { try { miss.conn.close(); } catch {} panels.delete(panelId(m[1])); }
         if (!m || m[1] === '1') { if (!panelMissLogged) log('Cámara: el panel no está abierto. Abre Vigía en el teléfono panel y deja la pantalla encendida.'); panelMissLogged = true; }
         return;
       }
@@ -854,7 +882,13 @@ const Cam = (() => {
     for (const [pid, p] of panels) if (p.v >= 5 && now - p.pong > 75000) { // el panel ya no contesta
       try { p.call?.close(); p.conn.close(); } catch {} panels.delete(pid);
     }
-    tryPanels(); updateStatus();
+    if ([...panels.values()].some(p => p.conn.open) || !peer?.open) silentSince = now;
+    if (now - silentSince > 120000) { // ni conecta ni responde nadie: el enlace puede estar muerto sin avisar
+      silentSince = now; log('Cámara: el enlace no contesta, se abre uno nuevo…');
+      for (const p of panels.values()) try { p.conn.close(); } catch {}
+      panels.clear(); try { peer.destroy(); } catch {} return connectPeer();
+    }
+    tryPanels(); updateStatus(); for (const p of panels.values()) tuneVideo(p);
     if (!wake || wake.released) keepAwake();
     maybeUpdate();
     checkSensor();
@@ -928,7 +962,7 @@ const Cam = (() => {
 
   /* --- cola: nada se borra de aquí hasta que el panel confirma que lo tiene --- */
   const acks = new Map(); let flushing = false;
-  const waitAck = id => new Promise(res => { const t = setTimeout(() => { acks.delete(id); res(false); }, 80000); acks.set(id, () => { clearTimeout(t); acks.delete(id); res(true); }); });
+  const waitAck = id => new Promise(res => { const t = setTimeout(() => { acks.delete(id); res(false); }, 80000); acks.set(id, (v = true) => { clearTimeout(t); acks.delete(id); res(v); }); });
   async function flush() {
     if (flushing) return; flushing = true;
     try {
@@ -940,17 +974,40 @@ const Cam = (() => {
         const wait = (await dbAll('clips')).filter(c => c.pending);
         // si se acumulan muchos, se envían los 30 más recientes y el resto queda en este teléfono
         for (const c of wait.slice(30)) await dbPut('clips', { ...c, pending: false, keep: true });
-        const c = wait[0]; if (!c) return;
-        const data = await c.blob.arrayBuffer();
-        p.conn.send({ t: 'sending' });
-        const ok = waitAck(c.id);
-        p.conn.send({ t: 'clip', id: c.id, ts: c.ts, mime: c.mime, reason: c.reason, data });
-        if (!await ok) return; // se reintenta en el siguiente latido
+        const c = wait[0]; if (!c || p.v < 7 || Date.now() - p.openedAt < 10000) return; // primero el directo
+        if (!await sendClip(p, c)) return; // se reintenta en el siguiente latido
         if (c.keep) await dbPut('clips', { ...c, pending: false }); else await dbDel('clips', c.id);
         renderClips();
       }
     } catch (e) { log('Cámara: envío pendiente · ' + (e?.message || e)); }
     finally { flushing = false; }
+  }
+  // en trozos pequeños: así el video en directo y los latidos no se quedan esperando detrás del clip
+  async function sendClip(p, c) {
+    const data = await c.blob.arrayBuffer(), size = 32768, n = Math.ceil(data.byteLength / size), ok = waitAck(c.id);
+    for (let i = 0; i < n; i++) {
+      const t0 = Date.now();
+      while ((p.conn.dataChannel?.bufferedAmount || 0) > 65536) {
+        if (!p.conn.open || Date.now() - t0 > 40000) { acks.get(c.id)?.(false); return false; }
+        await new Promise(r => setTimeout(r, 60));
+      }
+      if (!p.conn.open) { acks.get(c.id)?.(false); return false; }
+      p.conn.send({ t: 'part', id: c.id, i, n, data: data.slice(i * size, (i + 1) * size), ...(i ? {} : { ts: c.ts, mime: c.mime, reason: c.reason }) });
+    }
+    return ok;
+  }
+  // menos datos: calidad moderada y nada de video mientras nadie mira
+  function tuneVideo(p) {
+    const s = p.call?.peerConnection?.getSenders().find(x => x.track?.kind === 'video'); if (!s) return;
+    const on = p.v < 7 || p.vis;
+    const q = s.getParameters(), e = q.encodings?.[0]; if (!e || (e.maxBitrate === 700000 && e.active === on)) return;
+    e.maxBitrate = 700000; e.active = on; s.setParameters(q).catch(() => {});
+  }
+  // vuelve a pedir los datos del intermediario tras varios fallos, y renueva el enlace si se quedó mudo
+  let fails = 0, silentSince = 0;
+  async function refreshIce() {
+    turnCache = null; const list = await loadIce();
+    if (list.length && peer?.options?.config) peer.options.config.iceServers = [...STUN, ...(extraIce = list)];
   }
   async function saveClip(c) {
     try { await dbPut('clips', c); }
@@ -967,23 +1024,24 @@ const Cam = (() => {
     if (!running || !peer || peer.disconnected || peer.destroyed) return;
     for (let n = 1; n <= MAX_PANELS; n++) {
       const pid = panelId(n), cur = panels.get(pid);
-      if (cur && (cur.conn.open || Date.now() - cur.since < 12000)) continue;
-      if (cur) { try { cur.call?.close(); cur.conn.close(); } catch {} panels.delete(pid); }
+      if (cur && (cur.conn.open || Date.now() - cur.since < 30000)) continue; // por el intermediario puede tardar
+      if (cur) { try { cur.call?.close(); cur.conn.close(); } catch {} panels.delete(pid); if (++fails % 2 === 0) refreshIce(); }
       const conn = peer.connect(pid, { reliable: true, serialization: 'binary' });
-      const entry = { conn, call: null, since: Date.now(), v: 0, pong: Date.now(), vis: false };
+      const entry = { conn, call: null, since: Date.now(), v: 0, pong: Date.now(), vis: false, openedAt: 0 };
       panels.set(pid, entry);
       conn.on('iceStateChanged', st => {
         log('Cámara · panel ' + n + ': ' + (ICE[st] || st));
         clearTimeout(entry.iceT);
         // si la conexión falla o se corta y no vuelve en 6 s, se cierra y se reintenta enseguida
+        if (st === 'failed' && ++fails % 2 === 0) refreshIce();
         if (st === 'failed' || st === 'disconnected') entry.iceT = setTimeout(() => { try { entry.call?.close(); conn.close(); } catch {} panels.delete(pid); tryPanels(); }, st === 'failed' ? 500 : 6000);
       });
       conn.on('open', () => {
-        panelMissLogged = false;
+        panelMissLogged = false; entry.openedAt = Date.now(); fails = 0;
         log('Cámara: conectada al panel ' + n + ' ✓ · enviando video');
         sendHello(conn);
         entry.call = peer.call(pid, stream);
-        entry.call?.on('iceStateChanged', st => log('Cámara · video al panel ' + n + ': ' + (ICE[st] || st)));
+        entry.call?.on('iceStateChanged', st => { log('Cámara · video al panel ' + n + ': ' + (ICE[st] || st)); if (st === 'connected') tuneVideo(entry); });
         updateStatus();
       });
       conn.on('data', d => onCmd(conn, d, entry));
@@ -999,7 +1057,7 @@ const Cam = (() => {
     if (!d || typeof d !== 'object') return;
     entry.pong = Date.now();
     if (d.t === 'hello-panel') { entry.v = d.v || 0; flush(); }
-    if (d.t === 'hb') entry.vis = !!d.vis;
+    if (d.t === 'hb') { entry.vis = !!d.vis; tuneVideo(entry); }
     if (d.t === 'ack') { if (d.clip) acks.get(d.clip)?.(); for (const id of d.events || []) dbDel('events', id); }
     if (d.t === 'tg' && d.at > store.get('tgAt', 0)) { d.cfg ? store.set('tg', d.cfg) : store.del('tg'); store.set('tgAt', d.at); log('Cámara: avisos por Telegram ' + (d.cfg ? 'activados ✓' : 'quitados')); }
     if (d.t === 'alarm') { alarm = !!d.on; alarm ? sirenOn() : sirenOff(); state(); }
